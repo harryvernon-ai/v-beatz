@@ -571,9 +571,10 @@ async function syncCloud(interactive){
    const t=[...tracks.values()].find(t=>t.cloud===c.id)||[...tracks.values()].find(t=>t.file===c.name&&t.size===c.size);
    if(t&&t.cloud!==c.id){t.cloud=c.id;try{await dbPut('tracks',t)}catch(e){}}
   }
-  // Songs taken away from this person come off the device too. Songs they added themselves stay.
+  // Songs taken away from this person come off the device too. Songs they added themselves, or got
+  // from the old open library, stay.
   let removed=0;
-  for(const t of [...tracks.values()])if(t.cloud&&!ids.has(t.cloud)){try{await removeTrack(t.id);removed++}catch(e){}}
+  for(const t of [...tracks.values()])if(/^[0-9a-f]{8}-[0-9a-f]{4}-/.test(t.cloud||'')&&!ids.has(t.cloud)){try{await removeTrack(t.id);removed++}catch(e){}}
   const todo=list.filter(c=>![...tracks.values()].some(t=>t.cloud===c.id));
   if(!todo.length){if(interactive||removed)toast(list.length?`All ${list.length} of your songs are on this device`+(removed?` · ${removed} removed`:''):'No songs shared with you yet.');return}
   persist();
