@@ -1,7 +1,7 @@
 // Only the player shell belongs in Cache Storage. Local audio stays in IndexedDB.
 const scope = self.registration.scope;
 const prefix = 'vbeatz:' + encodeURIComponent(scope) + ':v';
-const cacheName = prefix + '5';
+const cacheName = prefix + '6';
 const home = new URL('./', scope).href;
 const index = new URL('index.html', scope).href;
 const assets = ['manifest.json', 'v-beatz-192.png', 'v-beatz-512.png'].map(file => new URL(file, scope).href);
@@ -49,7 +49,8 @@ self.addEventListener('fetch', event => {
   event.respondWith((async () => {
     let response;
     try {
-      response = await fetch(request);
+      // Skip the browser's HTTP cache so a new version shows up on the next open.
+      response = await fetch(request, {cache: 'no-cache'});
     } catch {
       // Fall through to this installation's cached copy.
     }

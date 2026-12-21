@@ -510,7 +510,8 @@ async function syncCloud(interactive){
   try{meta=await (await cloudFetch('meta.json')).json()}
   catch(e){if(interactive)toast('Can’t reach v-beatz.com right now. Your saved songs still play offline.');return}
   let saved=null;try{saved=JSON.parse(localStorage.getItem(KEY_SLOT))}catch(e){}
-  let raw=saved&&saved.kid===meta.kid?unb64(saved.key):null;
+  // An open library (meta.key) needs no passphrase.
+  let raw=meta.key?unb64(meta.key):saved&&saved.kid===meta.kid?unb64(saved.key):null;
   if(!raw){
    if(!interactive)return;
    const pass=await askPass();if(!pass)return;
@@ -1081,7 +1082,9 @@ function loadState(){
  }catch(e){db=null;toast('This browser is blocking storage here, so songs can’t be saved.')}
  loadState();ready=!!db;render();stat();updateNP();
  setTimeout(()=>syncCloud(false),1500);
- if('serviceWorker' in navigator&&isSecureContext&&/^https?:$/.test(location.protocol)&&window.top===window)navigator.serviceWorker.register('sw.js').catch(()=>toast('Offline setup failed. Check your connection and reload.'));
+ // When a new version takes over, reload once so the update shows straight away (not mid-song).
+ if('serviceWorker' in navigator&&navigator.serviceWorker.controller){let reloaded=false;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(reloaded)return;reloaded=true;if(audio.paused)location.reload();else audio.addEventListener('pause',()=>location.reload(),{once:true})})}
+ if('serviceWorker' in navigator&&isSecureContext&&/^https?:$/.test(location.protocol)&&window.top===window)navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).catch(()=>toast('Offline setup failed. Check your connection and reload.'));
 })();
 }
 </script>
