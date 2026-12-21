@@ -29,6 +29,9 @@ header{background:radial-gradient(90% 160% at 0% 0%,#0ec6b52e,transparent 65%),v
 h1{font:900 clamp(32px,7vw,52px)/1.05 'Arial Black',system-ui,sans-serif;margin:0;letter-spacing:-.055em;flex:1;white-space:nowrap}h1 span{color:var(--teal)}
 .stat{font-size:14px;color:var(--soft);width:100%;order:3;margin-top:4px}
 .add{background:var(--teal);color:#042524;box-shadow:0 6px 24px #11bba92b;border-radius:999px;padding:0 20px 0 14px;height:46px;display:flex;align-items:center;gap:6px;font-weight:600}
+.add.alt{background:transparent;color:var(--ink);border:2px solid var(--line);box-shadow:none;padding:0 16px 0 12px}
+.add svg{width:22px;height:22px;fill:currentColor}
+@media(max-width:420px){.add{padding:0 14px 0 10px}.add.alt span{display:none}.add.alt{padding:0 11px}}
 nav{max-width:1240px;margin:16px auto 0;display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;padding-bottom:4px}
 nav button{flex:none;padding:0 18px;font-weight:600;color:var(--soft);background:var(--panel);border-radius:999px;white-space:nowrap;min-height:44px;transition:background .2s,color .2s}
 nav button[aria-selected=true]{background:var(--ink);color:var(--bg)}
@@ -180,13 +183,15 @@ input[type=range]{width:100%;accent-color:var(--teal);height:28px;margin:0}
 <symbol id="i-trash" viewBox="0 0 24 24"><path d="M9 3h6l1 2h4v2H4V5h4l1-2zM6 9h12l-1 12H7L6 9z"/></symbol>
 <symbol id="i-list" viewBox="0 0 24 24"><path d="M3 6h13v2H3zm0 5h13v2H3zm0 5h9v2H3zm15-2l5 3-5 3z"/></symbol>
 <symbol id="i-vol" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zM16 8.5a5 5 0 0 1 0 7l-1.4-1.4a3 3 0 0 0 0-4.2z"/></symbol>
+<symbol id="i-cloud" viewBox="0 0 24 24"><path d="M6.5 19A4.5 4.5 0 0 1 6 10.03 6 6 0 0 1 17.65 8.6 5 5 0 0 1 18 19zm5.5-1.5l4-4h-3V9h-2v4.5H8z"/></symbol>
 <symbol id="i-x" viewBox="0 0 24 24"><path d="M6.4 5L12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z"/></symbol>
 </svg>
 
 <header>
  <div class="top">
   <h1><span>V</span> Beatz</h1>
-  <button class="add" id="addBtn"><svg><use href="#i-plus"/></svg>Add music</button>
+  <button class="add alt" id="syncBtn" aria-label="Get my songs from v-beatz.com"><svg><use href="#i-cloud"/></svg><span>My songs</span></button>
+  <button class="add" id="addBtn"><svg><use href="#i-plus"/></svg><span>Add music</span></button>
   <div class="stat" id="stat">Your songs, saved on this device</div>
  </div>
  <nav role="tablist" id="tabs">
@@ -437,9 +442,25 @@ function duration(file){return new Promise(resolve=>{
 })}
 
 /* ---------- adding music ---------- */
+// Saves one song on this device. Returns 'added', 'skipped' or 'invalid'; throws if storage fails.
+async function importFile(f,extra={}){
+ if([...tracks.values()].some(t=>(extra.cloud&&t.cloud===extra.cloud)||(t.file===f.name&&t.size===f.size)))return 'skipped';
+ const length=await duration(f);
+ if(!length)return 'invalid';
+ const tg=await readTags(f),fn=fromName(f.name),id=uid();
+ const t={id,file:f.name,size:f.size,type:f.type||guessType(f.name),
+  title:tg.title||fn.title,artist:tg.artist||tg.aartist||fn.artist||'Unknown artist',
+  album:tg.album||'Singles',albumArtist:tg.aartist||tg.artist||fn.artist||'Unknown artist',
+  track:parseInt(tg.track)||0,duration:length,added:Date.now(),fav:false,...extra};
+ if(tg.cover){t.cover=tg.cover.buf;t.coverType=tg.cover.type}
+ const bytes=await f.arrayBuffer();
+ await writeSong((library,songs)=>{songs.put(bytes,id);library.put(t)});
+ tracks.set(id,t);
+ return 'added';
+}
 async function addFiles(files){
  if(!db){toast('This browser is blocking storage, so songs can’t be saved here.');return}
- if($('addBtn').disabled){toast('Wait for the current import to finish.');return}
+ if($('addBtn').disabled||syncing){toast('Wait for the current import to finish.');return}
  files=[...files].filter(f=>/^audio\//.test(f.type)||/\.(mp3|m4a|aac|flac|wav|ogg|oga|opus)$/i.test(f.name));
  if(!files.length){toast('No audio files found in that selection');return}
  persist();
@@ -450,27 +471,77 @@ async function addFiles(files){
   const f=files[i];
   $('busyTxt').textContent=`Adding ${i+1} of ${files.length}: ${f.name}`;
   $('busyBar').style.width=(i/files.length*100)+'%';
-  if([...tracks.values()].some(t=>t.file===f.name&&t.size===f.size)){skipped++;continue}
-  const length=await duration(f);
-  if(!length){invalid++;continue}
-  const tg=await readTags(f),fn=fromName(f.name),id=uid();
-  const t={id,file:f.name,size:f.size,type:f.type||guessType(f.name),
-   title:tg.title||fn.title,artist:tg.artist||tg.aartist||fn.artist||'Unknown artist',
-   album:tg.album||'Singles',albumArtist:tg.aartist||tg.artist||fn.artist||'Unknown artist',
-   track:parseInt(tg.track)||0,duration:length,added:Date.now(),fav:false};
-  if(tg.cover){t.cover=tg.cover.buf;t.coverType=tg.cover.type}
-  try{
-   const bytes=await f.arrayBuffer();
-   await writeSong((library,songs)=>{songs.put(bytes,id);library.put(t)});
-  }catch(e){failure=' Couldn’t save '+f.name+'. Check device storage and try again.';break}
-  tracks.set(id,t);added++;
-  if(added%5===0)render();
+  let r;
+  try{r=await importFile(f)}catch(e){failure=' Couldn’t save '+f.name+'. Check device storage and try again.';break}
+  if(r==='skipped')skipped++;else if(r==='invalid')invalid++;else{added++;if(added%5===0)render()}
  }
  }catch(e){failure=' Couldn’t finish the import. Try selecting the files again.'}
  finally{busy.classList.add('hide');$('addBtn').disabled=false}
  render();stat();
  toast('Added '+added+' song'+(added===1?'':'s')+(skipped?' · '+skipped+' already saved':'')+(invalid?' · '+invalid+' unreadable or unsupported':'')+failure);
 }
+/* ---------- My songs: download from v-beatz.com and keep on this device ---------- */
+// Songs on the site are encrypted. The passphrase is asked once per device; only the derived key is kept here.
+const CLOUD=new URL('cloud/',location.href).href,KEY_SLOT='vbeatz-cloud-key';
+let syncing=false;
+const unb64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const b64=u=>btoa(String.fromCharCode(...u));
+const hex=u=>[...new Uint8Array(u)].map(b=>b.toString(16).padStart(2,'0')).join('');
+async function cloudFetch(path){const r=await fetch(CLOUD+path,{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);return r}
+async function deriveKey(pass,meta){
+ const base=await crypto.subtle.importKey('raw',new TextEncoder().encode(pass.trim().toLowerCase()),'PBKDF2',false,['deriveBits']);
+ return new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:unb64(meta.salt),iterations:meta.iter},base,256));
+}
+async function keyId(raw){const tag=new TextEncoder().encode('vbeatz-kid');const u=new Uint8Array(tag.length+raw.length);u.set(tag);u.set(raw,tag.length);return hex(await crypto.subtle.digest('SHA-256',u)).slice(0,16)}
+async function unseal(key,buf){const u=new Uint8Array(buf);return crypto.subtle.decrypt({name:'AES-GCM',iv:u.subarray(0,12)},key,u.subarray(12))}
+function askPass(){return new Promise(resolve=>{
+ sheet(`<h3>Get my songs</h3><p class="sub" style="margin:0 0 8px">Enter your V Beatz passphrase. You only need to do this once on each device.</p><form id="passf"><input id="passIn" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" aria-label="Passphrase"><div class="btns"><button type="button" class="pill" data-k="cancel">Cancel</button><button class="pill main">Unlock</button></div></form>`,()=>resolve(null));
+ const i=$('passIn');setTimeout(()=>i.focus(),50);
+ sheetClosed=()=>resolve(null);
+ $('passf').onsubmit=e=>{e.preventDefault();const v=i.value.trim();if(!v)return;resolve(v);closeSheet()};
+})}
+async function syncCloud(interactive){
+ if(!db||syncing||$('addBtn').disabled)return;
+ if(!crypto?.subtle){if(interactive)toast('This browser can’t unlock your songs. Open v-beatz.com in Safari or Chrome.');return}
+ syncing=true;$('syncBtn').disabled=true;
+ const busy=$('busy');
+ try{
+  let meta;
+  try{meta=await (await cloudFetch('meta.json')).json()}
+  catch(e){if(interactive)toast('Can’t reach v-beatz.com right now. Your saved songs still play offline.');return}
+  let saved=null;try{saved=JSON.parse(localStorage.getItem(KEY_SLOT))}catch(e){}
+  let raw=saved&&saved.kid===meta.kid?unb64(saved.key):null;
+  if(!raw){
+   if(!interactive)return;
+   const pass=await askPass();if(!pass)return;
+   toast('Unlocking…');
+   raw=await deriveKey(pass,meta);
+   if(await keyId(raw)!==meta.kid){toast('That passphrase didn’t work. Try again.');return}
+   try{localStorage.setItem(KEY_SLOT,JSON.stringify({kid:meta.kid,key:b64(raw)}))}catch(e){}
+  }
+  const key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']);
+  const catalog=JSON.parse(new TextDecoder().decode(await unseal(key,await (await cloudFetch('catalog.bin')).arrayBuffer())));
+  const todo=catalog.filter(c=>![...tracks.values()].some(t=>t.cloud===c.id||(t.file===c.name&&t.size===c.size)));
+  if(!todo.length){if(interactive)toast(`All ${catalog.length} of your songs are on this device`);return}
+  persist();
+  busy.classList.remove('hide');$('addBtn').disabled=true;
+  let added=0,stopped='';
+  for(let i=0;i<todo.length;i++){
+   const c=todo[i];
+   $('busyTxt').textContent=`Downloading ${i+1} of ${todo.length}: ${c.name.replace(/\.[^.]+$/,'')}`;
+   $('busyBar').style.width=(i/todo.length*100)+'%';
+   let plain;
+   try{plain=await unseal(key,await (await cloudFetch('s/'+c.id+'.bin')).arrayBuffer())}
+   catch(e){stopped=navigator.onLine===false?' Lost signal. The rest will download next time you’re online.':' Download stopped. Tap My songs to carry on.';break}
+   try{if(await importFile(new File([plain],c.name,{type:guessType(c.name)}),{cloud:c.id})==='added'){added++;if(added%3===0){render();stat()}}}
+   catch(e){stopped=' Your device is out of storage space.';break}
+  }
+  toast(`Downloaded ${added} song${added===1?'':'s'} to this device.`+stopped);
+ }catch(e){if(interactive)toast('Couldn’t get your songs. Try again in a moment.')}
+ finally{syncing=false;$('syncBtn').disabled=false;busy.classList.add('hide');$('addBtn').disabled=false;render();stat()}
+}
+$('syncBtn').onclick=()=>syncCloud(true);
+addEventListener('online',()=>syncCloud(false));
 $('addBtn').onclick=()=>$('file').click();
 $('file').onchange=e=>{addFiles(e.target.files);e.target.value=''};
 let dragN=0;
@@ -536,8 +607,8 @@ function render(){
  if(!tracks.size&&st.tab!=='lists'){
   shown=[];
   v.innerHTML=`<div class="empty"><svg style="width:56px;height:56px;color:var(--teal)"><use href="#i-list"/></svg><h2>Add your music</h2>
-  <p>Choose MP3s from your phone or computer${matchMedia('(hover:hover)').matches?', or drag them onto this page':''}. This browser saves a copy for offline listening. Your files stay on this device.</p>
-  <button class="pill main" data-act="add">${icon('plus')}Choose songs</button></div>`;return;
+  <p>Tap <b>Get my songs</b> to download your library from v-beatz.com, or choose MP3s from your phone or computer${matchMedia('(hover:hover)').matches?', or drag them onto this page':''}. This browser saves a copy for offline listening. Your files stay on this device.</p>
+  <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap"><button class="pill main" data-act="sync">${icon('cloud')}Get my songs</button><button class="pill" data-act="add">${icon('plus')}Choose songs</button></div></div>`;return;
  }
  let html='';
  if(st.tab==='songs'){
@@ -598,6 +669,7 @@ $('view').addEventListener('click',e=>{
  if(el.dataset.list){st.list=el.dataset.list;render();scrollTo(0,0);return}
  const act=el.dataset.act,id=el.closest('[data-id]')?.dataset.id;
  if(act==='add')$('file').click();
+ else if(act==='sync')syncCloud(true);
  else if(act==='back'){st.album=st.artist=st.list=null;render()}
  else if(act==='play')playFrom(shown.map(t=>t.id),shown.findIndex(t=>t.id===id));
  else if(act==='playall')playFrom(shown.map(t=>t.id),0,false);
@@ -808,7 +880,8 @@ function sheet(html,cb){
  document.body.appendChild(sheetEl);
  sheetEl.querySelector('button,input')?.focus();
 }
-function closeSheet(){if(sheetEl){sheetEl.remove();sheetEl=null;lastFocus?.focus?.()}}
+let sheetClosed=null;
+function closeSheet(){if(sheetEl){sheetEl.remove();sheetEl=null;lastFocus?.focus?.()}const h=sheetClosed;sheetClosed=null;h?.()}
 addEventListener('keydown',e=>{if(e.key==='Escape'){if(sheetEl)closeSheet();else $('np').classList.remove('open')}});
 
 let toastT;
@@ -1005,6 +1078,7 @@ function loadState(){
   lists=(await dbAll('playlists')).sort((a,b)=>a.created-b.created);
  }catch(e){db=null;toast('This browser is blocking storage here, so songs can’t be saved.')}
  loadState();ready=!!db;render();stat();updateNP();
+ setTimeout(()=>syncCloud(false),1500);
  if('serviceWorker' in navigator&&isSecureContext&&/^https?:$/.test(location.protocol)&&window.top===window)navigator.serviceWorker.register('sw.js').catch(()=>toast('Offline setup failed. Check your connection and reload.'));
 })();
 }
