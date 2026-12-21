@@ -516,7 +516,9 @@ async function syncCloud(interactive){
    const pass=await askPass();if(!pass)return;
    toast('Unlocking…');
    raw=await deriveKey(pass,meta);
-   if(await keyId(raw)!==meta.kid){toast('That passphrase didn’t work. Try again.');return}
+   // The passphrase unlocks the library key, so it can change without re-uploading songs.
+   if(meta.wrap){try{raw=new Uint8Array(await unseal(await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']),unb64(meta.wrap)))}catch(e){raw=null}}
+   if(!raw||await keyId(raw)!==meta.kid){toast('That passphrase didn’t work. Try again.');return}
    try{localStorage.setItem(KEY_SLOT,JSON.stringify({kid:meta.kid,key:b64(raw)}))}catch(e){}
   }
   const key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']);
