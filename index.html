@@ -658,21 +658,6 @@ function uploadSheet(local){
  };
 }
 
-// One-off: move the songs from the old open library on this site into private storage (admin only).
-window.vbeatzImportOld=async()=>{
- if(!isAdmin)throw new Error('admin only');
- const unb64=v=>Uint8Array.from(atob(v),c=>c.charCodeAt(0));
- const meta=await (await fetch('cloud/meta.json',{cache:'no-store'})).json();
- const key=await crypto.subtle.importKey('raw',unb64(meta.key),'AES-GCM',false,['decrypt']);
- const open=async b=>{const u=new Uint8Array(b);return crypto.subtle.decrypt({name:'AES-GCM',iv:u.subarray(0,12)},key,u.subarray(12))};
- const catalog=JSON.parse(new TextDecoder().decode(await open(await (await fetch('cloud/catalog.bin',{cache:'no-store'})).arrayBuffer())));
- const have=new Set((await rest('songs?select=name,size')).map(x=>x.name+'|'+x.size));
- let n=0;
- for(const c of catalog){if(have.has(c.name+'|'+c.size))continue;
-  const plain=await open(await (await fetch('cloud/s/'+c.id+'.bin',{cache:'no-store'})).arrayBuffer());
-  await uploadSong(c.name,plain,guessType(c.name));n++;console.log('vbeatz import',n,c.name)}
- return n;
-};
 $('syncBtn').onclick=()=>session?accountSheet():authSheet();
 addEventListener('online',()=>syncCloud(false));
 $('addBtn').onclick=()=>$('file').click();
