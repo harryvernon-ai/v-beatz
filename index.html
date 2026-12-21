@@ -537,13 +537,23 @@ function accountSheet(){
  sheet(`<h3>My songs</h3><p class="sub" style="margin:0 0 8px">Signed in as ${esc(session.email)}</p>
  <button class="opt" data-k="sync">${icon('cloud')}Check for new songs</button>
  ${isAdmin?`<button class="opt" data-k="admin">${icon('list')}Admin: people and songs</button>`:''}
+ <button class="opt" data-k="pw">${icon('more')}Change password</button>
  <button class="opt" data-k="out">${icon('x')}Sign out</button>`,k=>{
+  if(k==='pw')return passwordSheet();
   if(k==='sync')syncCloud(true);
   else if(k==='admin')adminSheet();
   else if(k==='out'){fetch(SB+'/auth/v1/logout',{method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+session.access}}).catch(()=>{});saveSession(null);isAdmin=false;toast('Signed out. Your downloaded songs stay on this device.')}
  });
 }
 
+function passwordSheet(){
+ sheet(`<h3>Change password</h3><form id="pwf" style="display:grid;gap:8px"><input id="pwNew" type="password" autocomplete="new-password" minlength="6" placeholder="New password (6+ characters)" aria-label="New password" required>
+ <div class="btns"><button type="button" class="pill" data-k="cancel">Cancel</button><button class="pill main">Save</button></div></form>`,()=>{});
+ setTimeout(()=>$('pwNew').focus(),50);
+ $('pwf').onsubmit=async e=>{e.preventDefault();const btn=e.target.querySelector('.main');btn.disabled=true;
+  try{await api('/auth/v1/user',jsonOpt('PUT',{password:$('pwNew').value}));closeSheet();toast('Password changed')}
+  catch(err){btn.disabled=false;toast(err.message||'Couldn’t change the password')}};
+}
 async function syncCloud(interactive){
  if(!db||syncing||$('addBtn').disabled)return;
  if(!session){if(interactive)authSheet();return}
