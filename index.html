@@ -190,7 +190,7 @@ input[type=range]{width:100%;accent-color:var(--teal);height:28px;margin:0}
 <header>
  <div class="top">
   <h1><span>V</span> Beatz</h1>
-  <button class="add alt" id="syncBtn" aria-label="Get my songs from v-beatz.com"><svg><use href="#i-cloud"/></svg><span>My songs</span></button>
+  <button class="add alt" id="syncBtn" aria-label="My songs and account"><svg><use href="#i-cloud"/></svg><span>My songs</span></button>
   <button class="add" id="addBtn"><svg><use href="#i-plus"/></svg><span>Add music</span></button>
   <div class="stat" id="stat">Your songs, saved on this device</div>
  </div>
@@ -480,52 +480,92 @@ async function addFiles(files){
  render();stat();
  toast('Added '+added+' song'+(added===1?'':'s')+(skipped?' · '+skipped+' already saved':'')+(invalid?' · '+invalid+' unreadable or unsupported':'')+failure);
 }
-/* ---------- My songs: download from v-beatz.com and keep on this device ---------- */
-// Songs on the site are encrypted. The passphrase is asked once per device; only the derived key is kept here.
-const CLOUD=new URL('cloud/',location.href).href,KEY_SLOT='vbeatz-cloud-key';
-let syncing=false;
-const unb64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
-const b64=u=>btoa(String.fromCharCode(...u));
-const hex=u=>[...new Uint8Array(u)].map(b=>b.toString(16).padStart(2,'0')).join('');
-async function cloudFetch(path){const r=await fetch(CLOUD+path,{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);return r}
-async function deriveKey(pass,meta){
- const base=await crypto.subtle.importKey('raw',new TextEncoder().encode(pass.trim().toLowerCase()),'PBKDF2',false,['deriveBits']);
- return new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:unb64(meta.salt),iterations:meta.iter},base,256));
+/* ---------- Accounts and My songs (Supabase) ---------- */
+// Each person signs in; the server only lets them fetch songs Harry has ticked for them.
+const SB='https://rgvdrdnmermaftvbxqzs.supabase.co',SB_KEY='sb_publishable_aDqv29abFZExerc9aG3evA_jTGTuPSm',SESSION_SLOT='vbeatz-session';
+let syncing=false,session=null,isAdmin=false;
+try{session=JSON.parse(localStorage.getItem(SESSION_SLOT));isAdmin=!!session?.admin}catch(e){}
+function saveSession(s){session=s;try{s?localStorage.setItem(SESSION_SLOT,JSON.stringify(s)):localStorage.removeItem(SESSION_SLOT)}catch(e){}}
+async function authCall(path,body){
+ const r=await fetch(SB+'/auth/v1/'+path,{method:'POST',headers:{apikey:SB_KEY,'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const j=await r.json().catch(()=>({}));
+ if(!r.ok){const e=new Error(j.msg||j.error_description||j.message||'Something went wrong');e.status=r.status;throw e}
+ return j;
 }
-async function keyId(raw){const tag=new TextEncoder().encode('vbeatz-kid');const u=new Uint8Array(tag.length+raw.length);u.set(tag);u.set(raw,tag.length);return hex(await crypto.subtle.digest('SHA-256',u)).slice(0,16)}
-async function unseal(key,buf){const u=new Uint8Array(buf);return crypto.subtle.decrypt({name:'AES-GCM',iv:u.subarray(0,12)},key,u.subarray(12))}
-function askPass(){return new Promise(resolve=>{
- sheet(`<h3>Get my songs</h3><p class="sub" style="margin:0 0 8px">Enter your V Beatz passphrase. You only need to do this once on each device.</p><form id="passf"><input id="passIn" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" aria-label="Passphrase"><div class="btns"><button type="button" class="pill" data-k="cancel">Cancel</button><button class="pill main">Unlock</button></div></form>`,()=>resolve(null));
- const i=$('passIn');setTimeout(()=>i.focus(),50);
- sheetClosed=()=>resolve(null);
- $('passf').onsubmit=e=>{e.preventDefault();const v=i.value.trim();if(!v)return;resolve(v);closeSheet()};
-})}
+function keep(j){saveSession({access:j.access_token,refresh:j.refresh_token,exp:Date.now()+(j.expires_in||3600)*1000,email:j.user?.email||session?.email,id:j.user?.id||session?.id,admin:isAdmin})}
+async function token(){
+ if(!session)throw new Error('Signed out');
+ if(Date.now()>session.exp-60000){
+  try{keep(await authCall('token?grant_type=refresh_token',{refresh_token:session.refresh}))}
+  catch(e){if(e.status>=400&&e.status<500){saveSession(null);isAdmin=false}throw e}
+ }
+ return session.access;
+}
+async function api(path,opt={}){
+ const r=await fetch(SB+path,{...opt,headers:{apikey:SB_KEY,Authorization:'Bearer '+await token(),...(opt.headers||{})}});
+ if(!r.ok){let m='';try{const j=await r.json();m=j.message||j.error}catch(e){}throw new Error(m||'HTTP '+r.status)}
+ return r;
+}
+const rest=async(q,opt)=>{const t=await (await api('/rest/v1/'+q,opt)).text();return t?JSON.parse(t):null};
+const jsonOpt=(method,body,prefer)=>({method,body:JSON.stringify(body),headers:{'Content-Type':'application/json',...(prefer?{Prefer:prefer}:{})}});
+async function checkAdmin(){try{isAdmin=!!(await rest('admins?select=user_id')).length;if(session){session.admin=isAdmin;saveSession(session)}}catch(e){}}
+
+function authSheet(mode='in'){
+ const up=mode==='up';
+ sheet(`<h3>${up?'Create your account':'Sign in'}</h3><p class="sub" style="margin:0 0 8px">${up?'Use your email and choose a password. Harry picks which songs you get.':'Sign in to get your songs on this device.'}</p>
+ <form id="authf" style="display:grid;gap:8px"><input id="authEmail" type="email" autocomplete="email" autocapitalize="none" spellcheck="false" placeholder="Email" aria-label="Email" required>
+ <input id="authPass" type="password" autocomplete="${up?'new-password':'current-password'}" minlength="6" placeholder="${up?'Choose a password (6+ characters)':'Password'}" aria-label="Password" required>
+ <div class="btns"><button type="button" class="pill" data-k="cancel">Cancel</button><button class="pill main">${up?'Create account':'Sign in'}</button></div></form>
+ <button class="opt" id="authSwap" style="justify-content:center;color:var(--teal)">${up?'I already have an account':'New here? Create an account'}</button>`,()=>{});
+ setTimeout(()=>$('authEmail').focus(),50);
+ $('authSwap').onclick=()=>authSheet(up?'in':'up');
+ $('authf').onsubmit=async e=>{
+  e.preventDefault();
+  const email=$('authEmail').value.trim(),password=$('authPass').value,btn=e.target.querySelector('.main');
+  btn.disabled=true;
+  try{
+   const j=up?await authCall('signup',{email,password}):await authCall('token?grant_type=password',{email,password});
+   if(!j.access_token){closeSheet();return toast('Check your email to confirm your account, then sign in.')}
+   keep(j);closeSheet();await checkAdmin();
+   toast(isAdmin?'Signed in as the admin':up?'Account created. Your songs will arrive once Harry shares them.':'Signed in');
+   syncCloud(true);
+  }catch(err){btn.disabled=false;toast(/invalid login/i.test(err.message)?'Wrong email or password.':/already registered/i.test(err.message)?'That email already has an account. Sign in instead.':err.message)}
+ };
+}
+function accountSheet(){
+ if(!session)return authSheet();
+ sheet(`<h3>My songs</h3><p class="sub" style="margin:0 0 8px">Signed in as ${esc(session.email)}</p>
+ <button class="opt" data-k="sync">${icon('cloud')}Check for new songs</button>
+ ${isAdmin?`<button class="opt" data-k="admin">${icon('list')}Admin: people and songs</button>`:''}
+ <button class="opt" data-k="out">${icon('x')}Sign out</button>`,k=>{
+  if(k==='sync')syncCloud(true);
+  else if(k==='admin')adminSheet();
+  else if(k==='out'){fetch(SB+'/auth/v1/logout',{method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+session.access}}).catch(()=>{});saveSession(null);isAdmin=false;toast('Signed out. Your downloaded songs stay on this device.')}
+ });
+}
+
 async function syncCloud(interactive){
  if(!db||syncing||$('addBtn').disabled)return;
- if(!crypto?.subtle){if(interactive)toast('This browser can’t unlock your songs. Open v-beatz.com in Safari or Chrome.');return}
+ if(!session){if(interactive)authSheet();return}
+ if(navigator.onLine===false){if(interactive)toast('You’re offline. Your saved songs still play.');return}
  syncing=true;$('syncBtn').disabled=true;
  const busy=$('busy');
  try{
-  let meta;
-  try{meta=await (await cloudFetch('meta.json')).json()}
-  catch(e){if(interactive)toast('Can’t reach v-beatz.com right now. Your saved songs still play offline.');return}
-  let saved=null;try{saved=JSON.parse(localStorage.getItem(KEY_SLOT))}catch(e){}
-  // An open library (meta.key) needs no passphrase.
-  let raw=meta.key?unb64(meta.key):saved&&saved.kid===meta.kid?unb64(saved.key):null;
-  if(!raw){
-   if(!interactive)return;
-   const pass=await askPass();if(!pass)return;
-   toast('Unlocking…');
-   raw=await deriveKey(pass,meta);
-   // The passphrase unlocks the library key, so it can change without re-uploading songs.
-   if(meta.wrap){try{raw=new Uint8Array(await unseal(await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']),unb64(meta.wrap)))}catch(e){raw=null}}
-   if(!raw||await keyId(raw)!==meta.kid){toast('That passphrase didn’t work. Try again.');return}
-   try{localStorage.setItem(KEY_SLOT,JSON.stringify({kid:meta.kid,key:b64(raw)}))}catch(e){}
+  let list;
+  try{list=await rest('songs?select=id,name,size,path&order=created_at')}
+  catch(e){if(interactive)toast(session?'Can’t reach V Beatz right now. Your saved songs still play.':'Please sign in again.');if(!session&&interactive)authSheet();return}
+  if(!interactive)checkAdmin();
+  const ids=new Set(list.map(c=>c.id));
+  // Link songs already on this device (by name and size) so they aren't downloaded twice.
+  for(const c of list){
+   const t=[...tracks.values()].find(t=>t.cloud===c.id)||[...tracks.values()].find(t=>t.file===c.name&&t.size===c.size);
+   if(t&&t.cloud!==c.id){t.cloud=c.id;try{await dbPut('tracks',t)}catch(e){}}
   }
-  const key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']);
-  const catalog=JSON.parse(new TextDecoder().decode(await unseal(key,await (await cloudFetch('catalog.bin')).arrayBuffer())));
-  const todo=catalog.filter(c=>![...tracks.values()].some(t=>t.cloud===c.id||(t.file===c.name&&t.size===c.size)));
-  if(!todo.length){if(interactive)toast(`All ${catalog.length} of your songs are on this device`);return}
+  // Songs taken away from this person come off the device too. Songs they added themselves stay.
+  let removed=0;
+  for(const t of [...tracks.values()])if(t.cloud&&!ids.has(t.cloud)){try{await removeTrack(t.id);removed++}catch(e){}}
+  const todo=list.filter(c=>![...tracks.values()].some(t=>t.cloud===c.id));
+  if(!todo.length){if(interactive||removed)toast(list.length?`All ${list.length} of your songs are on this device`+(removed?` · ${removed} removed`:''):'No songs shared with you yet.');return}
   persist();
   busy.classList.remove('hide');$('addBtn').disabled=true;
   let added=0,stopped='';
@@ -533,17 +573,96 @@ async function syncCloud(interactive){
    const c=todo[i];
    $('busyTxt').textContent=`Downloading ${i+1} of ${todo.length}: ${c.name.replace(/\.[^.]+$/,'')}`;
    $('busyBar').style.width=(i/todo.length*100)+'%';
-   let plain;
-   try{plain=await unseal(key,await (await cloudFetch('s/'+c.id+'.bin')).arrayBuffer())}
-   catch(e){stopped=navigator.onLine===false?' Lost signal. The rest will download next time you’re online.':' Download stopped. Tap My songs to carry on.';break}
-   try{if(await importFile(new File([plain],c.name,{type:guessType(c.name)}),{cloud:c.id})==='added'){added++;if(added%3===0){render();stat()}}}
+   let blob;
+   try{blob=await (await api('/storage/v1/object/authenticated/songs/'+c.path.split('/').map(encodeURIComponent).join('/'))).blob()}
+   catch(e){stopped=navigator.onLine===false?' Lost signal. The rest will download next time you’re online.':' Download stopped. It will carry on next time you open V Beatz.';break}
+   try{if(await importFile(new File([blob],c.name,{type:guessType(c.name)}),{cloud:c.id})==='added'){added++;if(added%3===0){render();stat()}}}
    catch(e){stopped=' Your device is out of storage space.';break}
   }
-  toast(`Downloaded ${added} song${added===1?'':'s'} to this device.`+stopped);
+  toast(`Downloaded ${added} song${added===1?'':'s'} to this device.`+(removed?` Removed ${removed}.`:'')+stopped);
  }catch(e){if(interactive)toast('Couldn’t get your songs. Try again in a moment.')}
  finally{syncing=false;$('syncBtn').disabled=false;busy.classList.add('hide');$('addBtn').disabled=false;render();stat()}
 }
-$('syncBtn').onclick=()=>syncCloud(true);
+
+/* ---------- Admin: upload songs and choose who gets what ---------- */
+async function uploadSong(name,bytes,type){
+ const ext=(name.match(/\.[a-z0-9]+$/i)||['.mp3'])[0].toLowerCase(),path=uid()+ext;
+ await api('/storage/v1/object/songs/'+path,{method:'POST',body:bytes,headers:{'Content-Type':type||guessType(name),'x-upsert':'true'}});
+ return (await rest('songs?select=id',jsonOpt('POST',{name,size:bytes.byteLength??bytes.size,path},'return=representation')))[0].id;
+}
+async function adminSheet(){
+ let people,songs;
+ try{[people,songs]=await Promise.all([rest('profiles?select=id,email,created_at&order=created_at'),rest('songs?select=id,name&order=name')])}
+ catch(e){return toast('Can’t load admin right now. Check your connection.')}
+ const grants=await rest('grants?select=user_id,song_id')||[];
+ const count=id=>grants.filter(g=>g.user_id===id).length;
+ const local=[...tracks.values()].filter(t=>!t.cloud);
+ sheet(`<h3>Admin</h3><p class="sub" style="margin:0 0 8px">${songs.length} song${songs.length===1?'':'s'} on the server · ${people.length} ${people.length===1?'person':'people'}</p>
+ ${local.length?`<button class="opt" data-k="upload">${icon('cloud')}Upload ${local.length} song${local.length===1?'':'s'} from this device</button>`:''}
+ <p class="sub" style="margin:10px 0 2px">Tap a person to choose their songs</p>
+ ${people.map(p=>`<button class="opt" data-k="p:${esc(p.id)}"><span style="flex:1;overflow:hidden;text-overflow:ellipsis">${esc(p.email)}${p.id===session.id?' (you)':''}</span><span class="sub" style="margin:0">${p.id===session.id?'all':count(p.id)+' song'+(count(p.id)===1?'':'s')}</span></button>`).join('')}
+ <p class="sub" style="margin:10px 0 0;font-size:13px">To add someone, ask them to open v-beatz.com, tap the cloud button and create an account. They’ll appear here.</p>`,k=>{
+  if(k==='upload')uploadSheet(local);
+  else if(k.startsWith('p:')){const p=people.find(x=>x.id===k.slice(2));if(p.id===session.id){toast('As the admin you get every song.');return adminSheet()}personSheet(p,songs,new Set(grants.filter(g=>g.user_id===p.id).map(g=>g.song_id)))}
+ });
+}
+function personSheet(p,songs,had){
+ sheet(`<h3 style="overflow-wrap:anywhere">${esc(p.email)}</h3><p class="sub" style="margin:0 0 6px">Tick the songs they can have.</p>
+ <div style="display:flex;gap:8px;margin-bottom:6px"><button type="button" class="pill" id="selAll">All</button><button type="button" class="pill" id="selNone">None</button></div>
+ <div id="songTicks">${songs.map(s=>`<label class="opt" style="cursor:pointer"><input type="checkbox" value="${esc(s.id)}" ${had.has(s.id)?'checked':''} style="width:22px;height:22px;accent-color:var(--teal);flex:none">${esc(s.name.replace(/\.[^.]+$/,''))}</label>`).join('')||'<p class="sub">Upload songs first.</p>'}</div>
+ <div class="btns" style="position:sticky;bottom:0;background:var(--bg);padding-top:8px"><button class="pill" data-k="cancel">Cancel</button><button class="pill main" id="saveTicks">Save</button></div>`,()=>{});
+ const boxes=()=>[...document.querySelectorAll('#songTicks input')];
+ $('selAll').onclick=()=>boxes().forEach(b=>b.checked=true);
+ $('selNone').onclick=()=>boxes().forEach(b=>b.checked=false);
+ $('saveTicks').onclick=async()=>{
+  const want=new Set(boxes().filter(b=>b.checked).map(b=>b.value));
+  const add=[...want].filter(id=>!had.has(id)),del=[...had].filter(id=>!want.has(id));
+  $('saveTicks').disabled=true;
+  try{
+   if(add.length)await rest('grants',jsonOpt('POST',add.map(song_id=>({user_id:p.id,song_id})),'resolution=ignore-duplicates,return=minimal'));
+   if(del.length)await rest(`grants?user_id=eq.${p.id}&song_id=in.(${del.join(',')})`,{method:'DELETE'});
+   closeSheet();toast(`${p.email} now has ${want.size} song${want.size===1?'':'s'}`);
+  }catch(e){$('saveTicks').disabled=false;toast('Couldn’t save. Check your connection and try again.')}
+ };
+}
+function uploadSheet(local){
+ sheet(`<h3>Upload songs</h3><p class="sub" style="margin:0 0 6px">These are on this device but not on the server yet.</p>
+ <div id="upTicks">${local.map(t=>`<label class="opt" style="cursor:pointer"><input type="checkbox" value="${esc(t.id)}" checked style="width:22px;height:22px;accent-color:var(--teal);flex:none">${esc(t.title)}</label>`).join('')}</div>
+ <div class="btns" style="position:sticky;bottom:0;background:var(--bg);padding-top:8px"><button class="pill" data-k="cancel">Cancel</button><button class="pill main" id="doUp">Upload</button></div>`,()=>{});
+ $('doUp').onclick=async()=>{
+  const ids=[...document.querySelectorAll('#upTicks input')].filter(b=>b.checked).map(b=>b.value);
+  closeSheet();if(!ids.length)return;
+  const busy=$('busy');busy.classList.remove('hide');$('addBtn').disabled=true;syncing=true;
+  let done=0;
+  try{
+   for(const id of ids){
+    const t=tracks.get(id);if(!t)continue;
+    $('busyTxt').textContent=`Uploading ${done+1} of ${ids.length}: ${t.title}`;$('busyBar').style.width=(done/ids.length*100)+'%';
+    const bytes=await dbGet('audio',id);
+    t.cloud=await uploadSong(t.file,bytes,t.type);await dbPut('tracks',t);done++;
+   }
+  }catch(e){toast(`Upload stopped after ${done}. ${e.message}`)}
+  finally{busy.classList.add('hide');$('addBtn').disabled=false;syncing=false}
+  if(done===ids.length)toast(`Uploaded ${done} song${done===1?'':'s'}. Open Admin to share them.`);
+ };
+}
+
+// One-off: move the songs from the old open library on this site into private storage (admin only).
+window.vbeatzImportOld=async()=>{
+ if(!isAdmin)throw new Error('admin only');
+ const unb64=v=>Uint8Array.from(atob(v),c=>c.charCodeAt(0));
+ const meta=await (await fetch('cloud/meta.json',{cache:'no-store'})).json();
+ const key=await crypto.subtle.importKey('raw',unb64(meta.key),'AES-GCM',false,['decrypt']);
+ const open=async b=>{const u=new Uint8Array(b);return crypto.subtle.decrypt({name:'AES-GCM',iv:u.subarray(0,12)},key,u.subarray(12))};
+ const catalog=JSON.parse(new TextDecoder().decode(await open(await (await fetch('cloud/catalog.bin',{cache:'no-store'})).arrayBuffer())));
+ const have=new Set((await rest('songs?select=name,size')).map(x=>x.name+'|'+x.size));
+ let n=0;
+ for(const c of catalog){if(have.has(c.name+'|'+c.size))continue;
+  const plain=await open(await (await fetch('cloud/s/'+c.id+'.bin',{cache:'no-store'})).arrayBuffer());
+  await uploadSong(c.name,plain,guessType(c.name));n++;console.log('vbeatz import',n,c.name)}
+ return n;
+};
+$('syncBtn').onclick=()=>session?accountSheet():authSheet();
 addEventListener('online',()=>syncCloud(false));
 $('addBtn').onclick=()=>$('file').click();
 $('file').onchange=e=>{addFiles(e.target.files);e.target.value=''};
@@ -610,7 +729,7 @@ function render(){
  if(!tracks.size&&st.tab!=='lists'){
   shown=[];
   v.innerHTML=`<div class="empty"><svg style="width:56px;height:56px;color:var(--teal)"><use href="#i-list"/></svg><h2>Add your music</h2>
-  <p>Tap <b>Get my songs</b> to download your library from v-beatz.com, or choose MP3s from your phone or computer${matchMedia('(hover:hover)').matches?', or drag them onto this page':''}. This browser saves a copy for offline listening. Your files stay on this device.</p>
+  <p>Tap <b>Get my songs</b> to sign in and download the songs shared with you, or choose MP3s from your phone or computer${matchMedia('(hover:hover)').matches?', or drag them onto this page':''}. This browser saves a copy for offline listening. Your files stay on this device.</p>
   <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap"><button class="pill main" data-act="sync">${icon('cloud')}Get my songs</button><button class="pill" data-act="add">${icon('plus')}Choose songs</button></div></div>`;return;
  }
  let html='';
@@ -672,7 +791,7 @@ $('view').addEventListener('click',e=>{
  if(el.dataset.list){st.list=el.dataset.list;render();scrollTo(0,0);return}
  const act=el.dataset.act,id=el.closest('[data-id]')?.dataset.id;
  if(act==='add')$('file').click();
- else if(act==='sync')syncCloud(true);
+ else if(act==='sync')session?syncCloud(true):authSheet();
  else if(act==='back'){st.album=st.artist=st.list=null;render()}
  else if(act==='play')playFrom(shown.map(t=>t.id),shown.findIndex(t=>t.id===id));
  else if(act==='playall')playFrom(shown.map(t=>t.id),0,false);
@@ -742,12 +861,14 @@ function delList(id){const l=lists.find(x=>x.id===id);if(!l)return;
 function confirmDel(id){const t=tracks.get(id);
  sheet(`<h3>Delete “${esc(t.title)}”?</h3><p class="sub">It will be removed from this device. You can add it again any time.</p><div class="btns"><button class="pill" data-k="cancel">Cancel</button><button class="pill main" data-k="ok">Delete</button></div>`,async k=>{
   if(k!=='ok')return;
+  try{await removeTrack(id)}catch{return toast('Couldn’t delete this song. Try again.')}
+  render();stat();toast('Deleted');
+ })}
+async function removeTrack(id){
   const revised=lists.filter(l=>l.ids.includes(id)).map(l=>({...l,ids:l.ids.filter(x=>x!==id)}));
-  try{
-   await writeSong((library,songs,playlists)=>{
-    library.delete(id);songs.delete(id);for(const l of revised)playlists.put(l);
-   });
-  }catch{return toast('Couldn’t delete this song. Try again.')}
+  await writeSong((library,songs,playlists)=>{
+   library.delete(id);songs.delete(id);for(const l of revised)playlists.put(l);
+  });
   const wasCur=queue[qi]===id;
   tracks.delete(id);
   if(artUrls.has(id)){URL.revokeObjectURL(artUrls.get(id));artUrls.delete(id)}
@@ -756,8 +877,8 @@ function confirmDel(id){const t=tracks.get(id);
   if(positions)positions=positions.filter((_,i)=>queue[i]!==id);
   queue=queue.filter(x=>x!==id);
   if(wasCur){qi=Math.min(qi,queue.length-1);await load(queue[qi],false)}
-  showUpNext();saveState();render();stat();toast('Deleted');
- })}
+  showUpNext();saveState();
+}
 
 /* ---------- standalone website export ---------- */
 function makePlayer(t,filename){
