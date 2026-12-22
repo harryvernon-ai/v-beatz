@@ -609,11 +609,13 @@ async function adminSheet(){
  const count=id=>grants.filter(g=>g.user_id===id).length;
  const local=[...tracks.values()].filter(t=>!t.cloud);
  sheet(`<h3>Admin</h3><p class="sub" style="margin:0 0 8px">${songs.length} song${songs.length===1?'':'s'} on the server · ${people.length} ${people.length===1?'person':'people'}</p>
+ ${songs.length?`<button class="opt" data-k="manage">${icon('trash')}Choose which songs stay on the server</button>`:''}
  ${local.length?`<button class="opt" data-k="upload">${icon('cloud')}Upload ${local.length} song${local.length===1?'':'s'} from this device</button>`:''}
  <p class="sub" style="margin:10px 0 2px">Tap a person to choose their songs</p>
  ${people.map(p=>`<button class="opt" data-k="p:${esc(p.id)}"><span style="flex:1;overflow:hidden;text-overflow:ellipsis">${esc(p.email)}${p.id===session.id?' (you)':''}</span><span class="sub" style="margin:0">${p.id===session.id?'all':count(p.id)+' song'+(count(p.id)===1?'':'s')}</span></button>`).join('')}
  <p class="sub" style="margin:10px 0 0;font-size:13px">To add someone, ask them to open v-beatz.com, tap the cloud button and create an account. They’ll appear here.</p>`,k=>{
   if(k==='upload')uploadSheet(local);
+  else if(k==='manage')manageSheet(songs);
   else if(k.startsWith('p:')){const p=people.find(x=>x.id===k.slice(2));if(p.id===session.id){toast('As the admin you get every song.');return adminSheet()}personSheet(p,songs,new Set(grants.filter(g=>g.user_id===p.id).map(g=>g.song_id)))}
  });
 }
@@ -634,6 +636,30 @@ function personSheet(p,songs,had){
    if(del.length)await rest(`grants?user_id=eq.${p.id}&song_id=in.(${del.join(',')})`,{method:'DELETE'});
    closeSheet();toast(`${p.email} now has ${want.size} song${want.size===1?'':'s'}`);
   }catch(e){$('saveTicks').disabled=false;toast('Couldn’t save. Check your connection and try again.')}
+ };
+}
+function manageSheet(songs){
+ sheet(`<h3>Songs on the server</h3><p class="sub" style="margin:0 0 6px">Tick the songs to take off the server. They’ll disappear from the phones of people you shared them with. Your copy on this device stays.</p>
+ <div style="display:flex;gap:8px;margin-bottom:6px"><button type="button" class="pill" id="mAll">Tick all</button><button type="button" class="pill" id="mNone">Untick all</button></div>
+ <div id="mTicks">${songs.map(s=>`<label class="opt" style="cursor:pointer"><input type="checkbox" value="${esc(s.id)}" style="width:22px;height:22px;accent-color:var(--teal);flex:none">${esc(s.name.replace(/\.[^.]+$/,''))}</label>`).join('')}</div>
+ <div class="btns" style="position:sticky;bottom:0;background:var(--bg);padding-top:8px"><button class="pill" data-k="cancel">Cancel</button><button class="pill main" id="mGo">Remove ticked songs</button></div>`,()=>{});
+ const boxes=()=>[...document.querySelectorAll('#mTicks input')];
+ $('mAll').onclick=()=>boxes().forEach(b=>b.checked=true);
+ $('mNone').onclick=()=>boxes().forEach(b=>b.checked=false);
+ $('mGo').onclick=async()=>{
+  const ids=boxes().filter(b=>b.checked).map(b=>b.value);
+  if(!ids.length)return toast('Tick the songs you want to remove first.');
+  const go=$('mGo');
+  if(go.dataset.sure!=='1'){go.dataset.sure='1';go.textContent=`Yes, remove ${ids.length} song${ids.length===1?'':'s'}`;return}
+  go.disabled=true;
+  try{
+   const rows=await rest(`songs?select=id,path&id=in.(${ids.join(',')})`);
+   if(rows.length)await api('/storage/v1/object/songs',jsonOpt('DELETE',{prefixes:rows.map(r=>r.path)}));
+   await rest(`songs?id=in.(${ids.join(',')})`,{method:'DELETE'});
+   // Keep the admin's own copies here: unlink them so the next sync doesn't remove them.
+   for(const t of tracks.values())if(ids.includes(t.cloud)){delete t.cloud;try{await dbPut('tracks',t)}catch(e){}}
+   closeSheet();toast(`Removed ${ids.length} song${ids.length===1?'':'s'} from the server`);
+  }catch(e){go.disabled=false;toast('Couldn’t remove them. Check your connection and try again.')}
  };
 }
 function uploadSheet(local){

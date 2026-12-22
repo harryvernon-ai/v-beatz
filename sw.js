@@ -1,7 +1,7 @@
 // Only the player shell belongs in Cache Storage. Local audio stays in IndexedDB.
 const scope = self.registration.scope;
 const prefix = 'vbeatz:' + encodeURIComponent(scope) + ':v';
-const cacheName = prefix + '7';
+const cacheName = prefix + '8';
 const home = new URL('./', scope).href;
 const index = new URL('index.html', scope).href;
 const assets = ['manifest.json', 'v-beatz-192.png', 'v-beatz-512.png'].map(file => new URL(file, scope).href);
@@ -46,24 +46,28 @@ self.addEventListener('fetch', event => {
   const key = shellKey(request.url);
   if (!key || (key === index && request.mode !== 'navigate')) return;
 
-  event.respondWith((async () => {
-    let response;
+  // Open instantly from the saved copy, then refresh it in the background. Waiting for the
+  // network first left the app stuck on a weak signal (the Tube) instead of opening offline.
+  const update = (async () => {
     try {
-      // Skip the browser's HTTP cache so a new version shows up on the next open.
-      response = await fetch(request, {cache: 'no-cache'});
+      const response = await fetch(request, {cache: 'no-cache'});
+      // Never store URL parameters, partial downloads or redirected pages.
+      if (response.status === 200 && !response.redirected && !new URL(request.url).search &&
+          !/no-store/i.test(response.headers.get('cache-control') || '')) {
+        const cache = await caches.open(cacheName);
+        await cache.put(key, response.clone());
+      }
+      return response;
     } catch {
-      // Fall through to this installation's cached copy.
+      return null;
     }
-    if (!response || response.status >= 500) {
-      const cached = await caches.match(key, {cacheName});
-      return cached || response || Response.error();
-    }
-    // Never store URL parameters, partial downloads or redirected pages.
-    if (response.status === 200 && !response.redirected && !new URL(request.url).search &&
-        !/no-store/i.test(response.headers.get('cache-control') || '')) {
-      const copy = response.clone();
-      event.waitUntil(caches.open(cacheName).then(cache => cache.put(key, copy)).catch(() => {}));
-    }
-    return response;
+  })();
+  event.waitUntil(update.catch(() => {}));
+  event.respondWith((async () => {
+    const cached = await caches.match(key, {cacheName});
+    if (cached) return cached;
+    // Nothing saved yet (first visit): wait for the network, but not forever.
+    const timeout = new Promise(resolve => setTimeout(() => resolve(null), 8000));
+    return (await Promise.race([update, timeout])) || Response.error();
   })());
 });
