@@ -1,7 +1,7 @@
 // Only the player shell belongs in Cache Storage. Local audio stays in IndexedDB.
 const scope = self.registration.scope;
 const prefix = 'vbeatz:' + encodeURIComponent(scope) + ':v';
-const cacheName = prefix + '8';
+const cacheName = prefix + '9';
 const home = new URL('./', scope).href;
 const index = new URL('index.html', scope).href;
 const assets = ['manifest.json', 'v-beatz-192.png', 'v-beatz-512.png'].map(file => new URL(file, scope).href);

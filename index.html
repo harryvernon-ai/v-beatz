@@ -609,6 +609,7 @@ async function adminSheet(){
  const count=id=>grants.filter(g=>g.user_id===id).length;
  const local=[...tracks.values()].filter(t=>!t.cloud);
  sheet(`<h3>Admin</h3><p class="sub" style="margin:0 0 8px">${songs.length} song${songs.length===1?'':'s'} on the server · ${people.length} ${people.length===1?'person':'people'}</p>
+ ${songs.length&&people.length>1?`<button class="opt" data-k="share" style="color:var(--teal)">${icon('share')}Share songs with people</button>`:''}
  ${songs.length?`<button class="opt" data-k="manage">${icon('trash')}Choose which songs stay on the server</button>`:''}
  ${local.length?`<button class="opt" data-k="upload">${icon('cloud')}Upload ${local.length} song${local.length===1?'':'s'} from this device</button>`:''}
  <p class="sub" style="margin:10px 0 2px">Tap a person to choose their songs</p>
@@ -616,17 +617,16 @@ async function adminSheet(){
  <p class="sub" style="margin:10px 0 0;font-size:13px">To add someone, ask them to open v-beatz.com, tap the cloud button and create an account. They’ll appear here.</p>`,k=>{
   if(k==='upload')uploadSheet(local);
   else if(k==='manage')manageSheet(songs);
+  else if(k==='share')shareSongsSheet(songs,people.filter(p=>p.id!==session.id));
   else if(k.startsWith('p:')){const p=people.find(x=>x.id===k.slice(2));if(p.id===session.id){toast('As the admin you get every song.');return adminSheet()}personSheet(p,songs,new Set(grants.filter(g=>g.user_id===p.id).map(g=>g.song_id)))}
  });
 }
 function personSheet(p,songs,had){
  sheet(`<h3 style="overflow-wrap:anywhere">${esc(p.email)}</h3><p class="sub" style="margin:0 0 6px">Tick the songs they can have.</p>
- <div style="display:flex;gap:8px;margin-bottom:6px"><button type="button" class="pill" id="selAll">All</button><button type="button" class="pill" id="selNone">None</button></div>
- <div id="songTicks">${songs.map(s=>`<label class="opt" style="cursor:pointer"><input type="checkbox" value="${esc(s.id)}" ${had.has(s.id)?'checked':''} style="width:22px;height:22px;accent-color:var(--teal);flex:none">${esc(s.name.replace(/\.[^.]+$/,''))}</label>`).join('')||'<p class="sub">Upload songs first.</p>'}</div>
+ ${songs.length?tickList('songTicks',songs.map(x=>({id:x.id,label:azName(x.name)})),had):'<p class="sub">Upload songs first.</p>'}
  <div class="btns" style="position:sticky;bottom:0;background:var(--bg);padding-top:8px"><button class="pill" data-k="cancel">Cancel</button><button class="pill main" id="saveTicks">Save</button></div>`,()=>{});
+ tickCount('songTicks');
  const boxes=()=>[...document.querySelectorAll('#songTicks input')];
- $('selAll').onclick=()=>boxes().forEach(b=>b.checked=true);
- $('selNone').onclick=()=>boxes().forEach(b=>b.checked=false);
  $('saveTicks').onclick=async()=>{
   const want=new Set(boxes().filter(b=>b.checked).map(b=>b.value));
   const add=[...want].filter(id=>!had.has(id)),del=[...had].filter(id=>!want.has(id));
@@ -638,14 +638,71 @@ function personSheet(p,songs,had){
   }catch(e){$('saveTicks').disabled=false;toast('Couldn’t save. Check your connection and try again.')}
  };
 }
+const azName=n=>n.replace(/\.[^.]+$/,'');
+const az=(a,b)=>a.localeCompare(b,undefined,{sensitivity:'base',numeric:true});
+// A searchable, A–Z list of tick boxes with All / None buttons.
+function tickList(id,items,checked=new Set()){
+ return `<input type="search" data-tick-search="${id}" placeholder="Search" aria-label="Search" style="margin-bottom:6px">
+ <div style="display:flex;gap:8px;margin-bottom:6px"><button type="button" class="pill" data-tick-all="${id}">All</button><button type="button" class="pill" data-tick-none="${id}">None</button><span class="sub" id="${id}-n" style="margin:auto 0 auto auto"></span></div>
+ <div id="${id}">${items.slice().sort((x,y)=>az(x.label,y.label)).map(i=>`<label class="opt" style="cursor:pointer"><input type="checkbox" value="${esc(i.id)}" ${checked.has(i.id)?'checked':''} style="width:22px;height:22px;accent-color:var(--teal);flex:none"><span style="overflow-wrap:anywhere">${esc(i.label)}</span></label>`).join('')}</div>`;
+}
+const ticked=id=>[...document.querySelectorAll(`#${id} input`)].filter(b=>b.checked).map(b=>b.value);
+function tickCount(id){const n=$(id+'-n');if(n)n.textContent=ticked(id).length+' ticked'}
+document.addEventListener('input',e=>{const id=e.target.dataset?.tickSearch;if(id){const q=e.target.value.trim().toLowerCase();document.querySelectorAll(`#${id} label`).forEach(l=>{const off=!!q&&!l.textContent.toLowerCase().includes(q);l.hidden=off;l.style.display=off?'none':''})}});
+document.addEventListener('change',e=>{const box=e.target.closest?.('[id] > label > input');if(box)tickCount(box.closest('label').parentElement.id)});
+document.addEventListener('click',e=>{
+ const all=e.target.closest?.('[data-tick-all]'),none=e.target.closest?.('[data-tick-none]');if(!all&&!none)return;
+ const id=(all||none).dataset.tickAll||(all||none).dataset.tickNone;
+ document.querySelectorAll(`#${id} label:not([hidden]) input`).forEach(b=>b.checked=!!all);tickCount(id);
+});
+function shareSongsSheet(songs,people,pre=[]){
+ if(!people.length)return toast('Nobody has signed up yet. Ask people to create an account at v-beatz.com.');
+ sheet(`<h3>Share songs · step 1 of 2</h3><p class="sub" style="margin:0 0 6px">Tick the songs to send.</p>
+ ${tickList('shS',songs.map(x=>({id:x.id,label:azName(x.name)})),new Set(pre))}
+ <div class="btns" style="position:sticky;bottom:0;background:var(--bg);padding-top:8px"><button class="pill" data-k="cancel">Cancel</button><button class="pill main" id="shNext">Next: choose people</button></div>`,()=>{});
+ tickCount('shS');
+ $('shNext').onclick=()=>{const ids=ticked('shS');if(!ids.length)return toast('Tick at least one song.');sharePeopleSheet(ids,people)};
+}
+function sharePeopleSheet(songIds,people){
+ sheet(`<h3>Share songs · step 2 of 2</h3><p class="sub" style="margin:0 0 6px">Who gets ${songIds.length===1?'this song':'these '+songIds.length+' songs'}? They’re added to what each person already has.</p>
+ ${tickList('shP',people.map(p=>({id:p.id,label:p.email})))}
+ <div class="btns" style="position:sticky;bottom:0;background:var(--bg);padding-top:8px"><button class="pill" data-k="cancel">Cancel</button><button class="pill main" id="shGo">Share</button></div>`,()=>{});
+ tickCount('shP');
+ $('shGo').onclick=async()=>{
+  const who=ticked('shP');if(!who.length)return toast('Tick at least one person.');
+  $('shGo').disabled=true;
+  try{
+   await rest('grants',jsonOpt('POST',who.flatMap(user_id=>songIds.map(song_id=>({user_id,song_id}))),'resolution=ignore-duplicates,return=minimal'));
+   closeSheet();toast(`Shared ${songIds.length} song${songIds.length===1?'':'s'} with ${who.length} ${who.length===1?'person':'people'}`);
+  }catch(e){$('shGo').disabled=false;toast('Couldn’t share. Check your connection and try again.')}
+ };
+}
+// From a song's ⋯ menu: tick exactly who has this one song.
+async function songPeopleSheet(songId,title){
+ let people,had;
+ try{people=(await rest('profiles?select=id,email')).filter(p=>p.id!==session.id);had=new Set((await rest(`grants?select=user_id&song_id=eq.${songId}`)).map(g=>g.user_id))}
+ catch(e){return toast('Can’t load people right now. Check your connection.')}
+ if(!people.length)return toast('Nobody has signed up yet. Ask people to create an account at v-beatz.com.');
+ sheet(`<h3 style="overflow-wrap:anywhere">Who gets “${esc(title)}”?</h3>
+ ${tickList('spP',people.map(p=>({id:p.id,label:p.email})),had)}
+ <div class="btns" style="position:sticky;bottom:0;background:var(--bg);padding-top:8px"><button class="pill" data-k="cancel">Cancel</button><button class="pill main" id="spGo">Save</button></div>`,()=>{});
+ tickCount('spP');
+ $('spGo').onclick=async()=>{
+  const want=new Set(ticked('spP')),add=[...want].filter(u=>!had.has(u)),del=[...had].filter(u=>!want.has(u));
+  $('spGo').disabled=true;
+  try{
+   if(add.length)await rest('grants',jsonOpt('POST',add.map(user_id=>({user_id,song_id:songId})),'resolution=ignore-duplicates,return=minimal'));
+   if(del.length)await rest(`grants?song_id=eq.${songId}&user_id=in.(${del.join(',')})`,{method:'DELETE'});
+   closeSheet();toast(`${want.size} ${want.size===1?'person has':'people have'} “${title}”`);
+  }catch(e){$('spGo').disabled=false;toast('Couldn’t save. Check your connection and try again.')}
+ };
+}
 function manageSheet(songs){
  sheet(`<h3>Songs on the server</h3><p class="sub" style="margin:0 0 6px">Tick the songs to take off the server. They’ll disappear from the phones of people you shared them with. Your copy on this device stays.</p>
- <div style="display:flex;gap:8px;margin-bottom:6px"><button type="button" class="pill" id="mAll">Tick all</button><button type="button" class="pill" id="mNone">Untick all</button></div>
- <div id="mTicks">${songs.map(s=>`<label class="opt" style="cursor:pointer"><input type="checkbox" value="${esc(s.id)}" style="width:22px;height:22px;accent-color:var(--teal);flex:none">${esc(s.name.replace(/\.[^.]+$/,''))}</label>`).join('')}</div>
+ ${tickList('mTicks',songs.map(x=>({id:x.id,label:azName(x.name)})))}
  <div class="btns" style="position:sticky;bottom:0;background:var(--bg);padding-top:8px"><button class="pill" data-k="cancel">Cancel</button><button class="pill main" id="mGo">Remove ticked songs</button></div>`,()=>{});
+ tickCount('mTicks');
  const boxes=()=>[...document.querySelectorAll('#mTicks input')];
- $('mAll').onclick=()=>boxes().forEach(b=>b.checked=true);
- $('mNone').onclick=()=>boxes().forEach(b=>b.checked=false);
  $('mGo').onclick=async()=>{
   const ids=boxes().filter(b=>b.checked).map(b=>b.value);
   if(!ids.length)return toast('Tick the songs you want to remove first.');
@@ -712,7 +769,7 @@ const initial=s=>esc((String(s||'?').match(/[\p{L}\p{N}]/u)||['♪'])[0].toUpper
 function albumCover(al){const w=al.tracks.find(t=>t.cover);return w||al.tracks[0]}
 
 /* ---------- library views ---------- */
-const st={tab:'songs',sort:'added',q:'',album:null,artist:null,list:null};
+const st={tab:'songs',sort:'title',q:'',album:null,artist:null,list:null};
 function songRow(t,opts={}){
  const on=cur()?.id===t.id;
  return `<li class="row${on?' on':''}" data-id="${esc(t.id)}">
@@ -724,8 +781,10 @@ function songRow(t,opts={}){
 }
 const matches=(t,q)=>!q||(t.title+' '+t.artist+' '+t.album).toLowerCase().includes(q);
 function sorted(arr){
- const a=arr.slice(),by=k=>(x,y)=>String(x[k]).localeCompare(String(y[k]),undefined,{sensitivity:'base'});
+ const a=arr.slice(),by=k=>(x,y)=>String(x[k]).localeCompare(String(y[k]),undefined,{sensitivity:'base',numeric:true});
  if(st.sort==='title')a.sort(by('title'));
+ else if(st.sort==='titlez')a.sort((x,y)=>by('title')(y,x));
+ else if(st.sort==='oldest')a.sort((x,y)=>x.added-y.added);
  else if(st.sort==='artist')a.sort((x,y)=>by('artist')(x,y)||by('album')(x,y)||x.track-y.track);
  else a.sort((x,y)=>y.added-x.added);
  return a;
@@ -758,7 +817,7 @@ function render(){
  if(st.tab==='songs'){
   shown=sorted([...tracks.values()].filter(t=>matches(t,q)));
   html=`<div class="tools"><label class="search">${icon('search')}<input id="q" type="search" placeholder="Search songs, artists, albums" value="${esc(st.q)}" autocomplete="off" aria-label="Search"></label>
-  <select id="sort" aria-label="Sort by"><option value="added">Recently added</option><option value="title">Title</option><option value="artist">Artist</option></select></div>
+  <select id="sort" aria-label="Sort by"><option value="title">Title A–Z</option><option value="titlez">Title Z–A</option><option value="artist">Artist A–Z</option><option value="added">Newest first</option><option value="oldest">Oldest first</option></select></div>
   ${shown.length?playBtns+songList(shown):`<p class="sub">No songs match “${esc(st.q)}”.</p>`}`;
  }else if(st.tab==='albums'){
   if(st.album){const al=albums().find(a=>a.key===st.album);if(!al){st.album=null;return render()}
@@ -844,11 +903,13 @@ function moreMenu(id){
  <button class="opt" data-k="next">${icon('next')}Play next</button>
  <button class="opt" data-k="queue">${icon('list')}Add to queue</button>
  <button class="opt" data-k="list">${icon('plus')}Add to playlist</button>
+ ${isAdmin&&/^[0-9a-f]{8}-/.test(t.cloud||'')?`<button class="opt" data-k="people" style="color:var(--teal)">${icon('share')}Choose who gets this song</button>`:''}
  ${isMP3(t)?`<button class="opt" data-k="share">${icon('share')}Share on website</button>`:''}
  ${inList?`<button class="opt" data-k="unlist">${icon('x')}Remove from this playlist</button>`:''}
  <button class="opt danger" data-k="del">${icon('trash')}Delete from this device</button>`,k=>{
   if(k==='next'||k==='queue')enqueue(id,k==='next');
   else if(k==='share')exportSheet(t);
+  else if(k==='people')songPeopleSheet(t.cloud,t.title);
   else if(k==='list')pickList(id);
   else if(k==='unlist')changeList(st.list,l=>{l.ids=l.ids.filter(x=>x!==id)});
   else if(k==='del')confirmDel(id);
@@ -1194,14 +1255,15 @@ addEventListener('keydown',e=>{if(e.target.closest('input,select,textarea')||she
 let ready=false;
 function saveState(){
  if(!ready)return;
- try{localStorage.setItem('mymusic-state',JSON.stringify({queue,qi,positions,shuffle,repeat,pos:pendingSeek||audio.currentTime||0,vol:audio.volume,sort:st.sort}))}catch{}
+ try{localStorage.setItem('mymusic-state',JSON.stringify({queue,qi,positions,shuffle,repeat,pos:pendingSeek||audio.currentTime||0,vol:audio.volume,sort2:st.sort}))}catch{}
 }
 function loadState(){
  let s;try{s=JSON.parse(localStorage.getItem('mymusic-state')||'null')}catch(e){}
  if(!s)return;
  shuffle=!!s.shuffle;$('shuf').setAttribute('aria-pressed',shuffle);repeat=['one','all'].includes(s.repeat)?s.repeat:'off';setRep();
  if(Number.isFinite(s.vol)&&s.vol>=0&&s.vol<=1){audio.volume=s.vol;$('vol').value=Math.round(s.vol*100)}
- if(['added','title','artist'].includes(s.sort))st.sort=s.sort;
+ // sort2: A–Z became the default in Dec 2026, so older saved choices are not reused.
+ if(['added','title','titlez','artist','oldest'].includes(s.sort2))st.sort=s.sort2;
  if(!Array.isArray(s.queue)||!Number.isInteger(s.qi)||!tracks.has(s.queue[s.qi]))return;
  qi=s.queue.slice(0,s.qi).filter(id=>tracks.has(id)).length;
  queue=s.queue.filter(id=>tracks.has(id));
