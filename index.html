@@ -1131,11 +1131,14 @@ function playFrom(ids,i,mix=shuffle){
  if(shuffle)shuffleQueue();
  load(queue[qi],true);
 }
+let resumeOnShow=false;
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&resumeOnShow){resumeOnShow=false;if(audio.paused&&curUrl)startAudio()}});
 function startAudio(){
  audio.play().catch(error=>{
   if(error.name==='AbortError')return;
   setPP();
-  if(error.name==='NotAllowedError')toast('Press Play to start the song.');
+  // Blocked while the screen was off: carry on as soon as the app is back in view.
+  if(error.name==='NotAllowedError'){if(document.hidden)resumeOnShow=true;else toast('Press Play to start the song.')}
  });
 }
 // iPhone Safari only lets an audio element play after a tap has started it once.
@@ -1147,22 +1150,43 @@ function unlock(){
  unlocked=true;
  try{audio.src=SILENT;const p=audio.play();if(p)p.catch(()=>{})}catch{}
 }
+// The next song is read from storage while the current one plays, so when a song ends the
+// next one starts straight away. With the screen off, Android can stop a page that goes quiet
+// even for a moment, which cut playback off after a song ended.
+let preload=null;
+function upcoming(){
+ if(qi<0||repeat==='one')return null;
+ return qi+1<queue.length?queue[qi+1]:repeat==='all'?queue[0]:null;
+}
+async function preloadNext(){
+ const id=upcoming();
+ if(!id||preload?.id===id)return;
+ try{const buf=await dbGet('audio',id);if(buf&&upcoming()===id)preload={id,buf}}catch(e){}
+}
 async function load(id,play,pos=0){
  const version=++loadVersion,t=tracks.get(id);
  if(play)unlock();
- audio.pause();
- if(curUrl){audio.removeAttribute('src');audio.load();URL.revokeObjectURL(curUrl);curUrl=null}
  pendingSeek=pos;seeking=false;
- $('seek').value=0;$('tCur').textContent=fmt(pos);$('miniBar').style.width='0%';
- updateNP();render();saveState();
- if(!t)return;
- let buf;try{buf=await dbGet('audio',id)}catch(e){}
- if(version!==loadVersion||queue[qi]!==id)return;
- if(!buf){toast('Couldn’t find the audio for '+t.title);return}
+ let buf=preload?.id===id?preload.buf:null;preload=null;
+ const ui=()=>{$('seek').value=0;$('tCur').textContent=fmt(pos);$('miniBar').style.width='0%';updateNP();render();saveState()};
+ if(!buf||!t){
+  // Stop the old song while the new one is read from storage.
+  audio.pause();
+  if(curUrl){audio.removeAttribute('src');audio.load();URL.revokeObjectURL(curUrl);curUrl=null}
+  ui();
+  if(!t)return;
+  try{buf=await dbGet('audio',id)}catch(e){}
+  if(version!==loadVersion||queue[qi]!==id)return;
+  if(!buf){toast('Couldn’t find the audio for '+t.title);return}
+ }
+ const old=curUrl;
  curUrl=URL.createObjectURL(new Blob([buf],{type:t.type}));
  audio.src=curUrl;
+ if(old)URL.revokeObjectURL(old);
  if(play)startAudio();
+ ui();
 }
+audio.addEventListener('playing',()=>{preloadNext()});
 audio.addEventListener('loadedmetadata',()=>{
  if(!curUrl||audio.currentSrc!==curUrl)return;
  if(pendingSeek){try{audio.currentTime=pendingSeek<audio.duration?pendingSeek:0}catch{}pendingSeek=0}
@@ -1287,8 +1311,9 @@ function loadState(){
  }catch(e){db=null;toast('This browser is blocking storage here, so songs can’t be saved.')}
  loadState();ready=!!db;render();stat();updateNP();
  setTimeout(()=>syncCloud(false),1500);
- // When a new version takes over, reload once so the update shows straight away (not mid-song).
- if('serviceWorker' in navigator&&navigator.serviceWorker.controller){let reloaded=false;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(reloaded)return;reloaded=true;if(audio.paused)location.reload();else audio.addEventListener('pause',()=>location.reload(),{once:true})})}
+ // Only while nothing is playing and the app is on screen: a song ending in the background
+ // used to count as a pause and reloaded the page, which stopped the music.
+ if('serviceWorker' in navigator&&navigator.serviceWorker.controller){let waiting=false;const tryReload=()=>{if(waiting&&audio.paused&&!document.hidden&&!syncing&&!$('addBtn').disabled){waiting=false;location.reload()}};navigator.serviceWorker.addEventListener('controllerchange',()=>{waiting=true;tryReload()});document.addEventListener('visibilitychange',()=>setTimeout(tryReload,1000))}
  if('serviceWorker' in navigator&&isSecureContext&&/^https?:$/.test(location.protocol)&&window.top===window)navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).catch(()=>toast('Offline setup failed. Check your connection and reload.'));
 })();
 }
