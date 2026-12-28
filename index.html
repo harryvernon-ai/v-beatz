@@ -697,8 +697,24 @@ async function songPeopleSheet(songId,title){
   }catch(e){$('spGo').disabled=false;toast('Couldn’t save. Check your connection and try again.')}
  };
 }
+function bulkDeleteSheet(){
+ const all=[...tracks.values()];
+ sheet(`<h3>Delete songs from this device</h3><p class="sub" style="margin:0 0 6px">Tick the songs to delete.${session?' Songs still on the server for you will download again. To stop that, remove them from the server in Admin.':''}</p>
+ ${tickList('bdT',all.map(t=>({id:t.id,label:t.title+(t.artist&&t.artist!=='Unknown artist'?' · '+t.artist:'')})))}
+ <div class="btns" style="position:sticky;bottom:0;background:var(--bg);padding-top:8px"><button class="pill" data-k="cancel">Cancel</button><button class="pill main" id="bdGo">Delete ticked songs</button></div>`,()=>{});
+ tickCount('bdT');
+ $('bdGo').onclick=async()=>{
+  const ids=ticked('bdT'),go=$('bdGo');
+  if(!ids.length)return toast('Tick the songs you want to delete first.');
+  if(go.dataset.sure!=='1'){go.dataset.sure='1';go.textContent=`Yes, delete ${ids.length} song${ids.length===1?'':'s'}`;return}
+  go.disabled=true;let n=0;
+  for(const id of ids){try{await removeTrack(id);n++}catch(e){}}
+  closeSheet();render();stat();toast(`Deleted ${n} song${n===1?'':'s'} from this device`);
+ };
+}
 function manageSheet(songs){
- sheet(`<h3>Songs on the server</h3><p class="sub" style="margin:0 0 6px">Tick the songs to take off the server. They’ll disappear from the phones of people you shared them with. Your copy on this device stays.</p>
+ sheet(`<h3>Songs on the server</h3><p class="sub" style="margin:0 0 6px">Tick the songs to take off the server. They’ll also disappear from the phones of people you shared them with.</p>
+ <label class="opt" style="cursor:pointer"><input type="checkbox" id="mLocal" checked style="width:22px;height:22px;accent-color:var(--teal);flex:none">Delete them from this device too</label>
  ${tickList('mTicks',songs.map(x=>({id:x.id,label:azName(x.name)})))}
  <div class="btns" style="position:sticky;bottom:0;background:var(--bg);padding-top:8px"><button class="pill" data-k="cancel">Cancel</button><button class="pill main" id="mGo">Remove ticked songs</button></div>`,()=>{});
  tickCount('mTicks');
@@ -713,9 +729,12 @@ function manageSheet(songs){
    const rows=await rest(`songs?select=id,path&id=in.(${ids.join(',')})`);
    if(rows.length)await api('/storage/v1/object/songs',jsonOpt('DELETE',{prefixes:rows.map(r=>r.path)}));
    await rest(`songs?id=in.(${ids.join(',')})`,{method:'DELETE'});
-   // Keep the admin's own copies here: unlink them so the next sync doesn't remove them.
-   for(const t of tracks.values())if(ids.includes(t.cloud)){delete t.cloud;try{await dbPut('tracks',t)}catch(e){}}
-   closeSheet();toast(`Removed ${ids.length} song${ids.length===1?'':'s'} from the server`);
+   const alsoHere=$('mLocal').checked;
+   for(const t of [...tracks.values()])if(ids.includes(t.cloud)){
+    if(alsoHere){try{await removeTrack(t.id)}catch(e){}}
+    else{delete t.cloud;try{await dbPut('tracks',t)}catch(e){}} // keep, unlinked, so sync leaves it alone
+   }
+   closeSheet();render();stat();toast(`Removed ${ids.length} song${ids.length===1?'':'s'} from the server`+(alsoHere?' and this device':''));
   }catch(e){go.disabled=false;toast('Couldn’t remove them. Check your connection and try again.')}
  };
 }
@@ -818,7 +837,7 @@ function render(){
   shown=sorted([...tracks.values()].filter(t=>matches(t,q)));
   html=`<div class="tools"><label class="search">${icon('search')}<input id="q" type="search" placeholder="Search songs, artists, albums" value="${esc(st.q)}" autocomplete="off" aria-label="Search"></label>
   <select id="sort" aria-label="Sort by"><option value="title">Title A–Z</option><option value="titlez">Title Z–A</option><option value="artist">Artist A–Z</option><option value="added">Newest first</option><option value="oldest">Oldest first</option></select></div>
-  ${shown.length?playBtns+songList(shown):`<p class="sub">No songs match “${esc(st.q)}”.</p>`}`;
+  ${shown.length?playBtns.replace('</div>',`<button class="pill" data-act="bulkdel">${icon('trash')}Delete</button></div>`)+songList(shown):`<p class="sub">No songs match “${esc(st.q)}”.</p>`}`;
  }else if(st.tab==='albums'){
   if(st.album){const al=albums().find(a=>a.key===st.album);if(!al){st.album=null;return render()}
    shown=al.tracks;const c=albumCover(al);
@@ -875,6 +894,7 @@ $('view').addEventListener('click',e=>{
  else if(act==='sync')session?syncCloud(true):authSheet();
  else if(act==='back'){st.album=st.artist=st.list=null;render()}
  else if(act==='play')playFrom(shown.map(t=>t.id),shown.findIndex(t=>t.id===id));
+ else if(act==='bulkdel')bulkDeleteSheet();
  else if(act==='playall')playFrom(shown.map(t=>t.id),0,false);
  else if(act==='shuffleall')playFrom(shown.map(t=>t.id),Math.floor(Math.random()*shown.length),true);
  else if(act==='fav')toggleFav(id);
