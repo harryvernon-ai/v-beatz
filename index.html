@@ -136,6 +136,7 @@ input[type=range]{width:100%;accent-color:var(--teal);height:28px;margin:0}
 .sheet .opt:hover{background:var(--panel)}
 .sheet .opt.danger{color:var(--highlight)}
 .sheet input{height:48px;border-radius:12px;border:2px solid var(--line);background:var(--panel);padding:0 12px;font-size:16px;width:100%}
+.pw{position:relative}.pw input{padding-right:52px}.pw button{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:44px;height:44px;display:grid;place-items:center;color:var(--soft)}.pw button svg{width:22px;height:22px;fill:currentColor}
 .sheet .btns{display:flex;gap:8px;justify-content:flex-end;margin-top:8px}
 .sheet .export{display:grid;gap:12px}
 .export p{margin:0;color:#b2cbc9;font-size:14px}
@@ -184,6 +185,8 @@ input[type=range]{width:100%;accent-color:var(--teal);height:28px;margin:0}
 <symbol id="i-list" viewBox="0 0 24 24"><path d="M3 6h13v2H3zm0 5h13v2H3zm0 5h9v2H3zm15-2l5 3-5 3z"/></symbol>
 <symbol id="i-vol" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4zM16 8.5a5 5 0 0 1 0 7l-1.4-1.4a3 3 0 0 0 0-4.2z"/></symbol>
 <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M6.5 19A4.5 4.5 0 0 1 6 10.03 6 6 0 0 1 17.65 8.6 5 5 0 0 1 18 19zm5.5-1.5l4-4h-3V9h-2v4.5H8z"/></symbol>
+<symbol id="i-eye" viewBox="0 0 24 24"><path d="M12 5c5 0 9 4.5 10 7-1 2.5-5 7-10 7S3 14.5 2 12c1-2.5 5-7 10-7zm0 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8zm0 2a2 2 0 1 1 0 4 2 2 0 0 1 0-4z"/></symbol>
+<symbol id="i-eyeoff" viewBox="0 0 24 24"><path d="M3.3 2 22 20.7 20.7 22l-3.4-3.4A11 11 0 0 1 12 20c-5 0-9-4.5-10-7a14 14 0 0 1 4.2-5.2L2 3.3zM12 4c5 0 9 4.5 10 7a13 13 0 0 1-2.9 4.1L15.9 12A4 4 0 0 0 11 7.1L8.7 4.8A11 11 0 0 1 12 4zm-4 7a4 4 0 0 0 5 5l-1.7-1.6a2 2 0 0 1-1.7-1.7z"/></symbol>
 <symbol id="i-x" viewBox="0 0 24 24"><path d="M6.4 5L12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z"/></symbol>
 </svg>
 
@@ -1111,9 +1114,18 @@ function sheet(html,cb){
  sheetEl.innerHTML=`<div class="sheet" role="dialog" aria-modal="true">${html}</div>`;
  sheetEl.addEventListener('click',e=>{if(e.target===sheetEl)return closeSheet();const b=e.target.closest('[data-k]');if(!b)return;const k=b.dataset.k;closeSheet();if(k!=='cancel')cb(k)});
  document.body.appendChild(sheetEl);
+ showPasswordToggles(sheetEl);
  sheetEl.querySelector('button,input')?.focus();
 }
 let sheetClosed=null;
+// Every password box gets an eye button to show or hide what's typed.
+function showPasswordToggles(root){
+ root.querySelectorAll('input[type=password]').forEach(i=>{
+  const w=document.createElement('div');w.className='pw';i.replaceWith(w);w.appendChild(i);
+  const b=document.createElement('button');b.type='button';b.setAttribute('aria-label','Show password');b.innerHTML=icon('eye');w.appendChild(b);
+  b.onclick=()=>{const show=i.type==='password';i.type=show?'text':'password';b.innerHTML=icon(show?'eyeoff':'eye');b.setAttribute('aria-label',show?'Hide password':'Show password');i.focus()};
+ });
+}
 function closeSheet(){if(sheetEl){sheetEl.remove();sheetEl=null;lastFocus?.focus?.()}const h=sheetClosed;sheetClosed=null;h?.()}
 addEventListener('keydown',e=>{if(e.key==='Escape'){if(sheetEl)closeSheet();else $('np').classList.remove('open')}});
 
@@ -1339,7 +1351,7 @@ function loadState(){
  setTimeout(()=>syncCloud(false),1500);
  // Only while nothing is playing and the app is on screen: a song ending in the background
  // used to count as a pause and reloaded the page, which stopped the music.
- if('serviceWorker' in navigator&&navigator.serviceWorker.controller){let waiting=false;const tryReload=()=>{if(waiting&&audio.paused&&!document.hidden&&!syncing&&!$('addBtn').disabled){waiting=false;location.reload()}};navigator.serviceWorker.addEventListener('controllerchange',()=>{waiting=true;tryReload()});document.addEventListener('visibilitychange',()=>setTimeout(tryReload,1000))}
+ if('serviceWorker' in navigator&&navigator.serviceWorker.controller){let waiting=false;const tryReload=()=>{if(waiting&&audio.paused&&!document.hidden&&!syncing&&!sheetEl&&!$('addBtn').disabled){waiting=false;location.reload()}};navigator.serviceWorker.addEventListener('controllerchange',()=>{waiting=true;tryReload()});document.addEventListener('visibilitychange',()=>setTimeout(tryReload,1000))}
  if('serviceWorker' in navigator&&isSecureContext&&/^https?:$/.test(location.protocol)&&window.top===window)navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).catch(()=>toast('Offline setup failed. Check your connection and reload.'));
 })();
 }
