@@ -571,10 +571,12 @@ async function syncCloud(interactive){
    const t=[...tracks.values()].find(t=>t.cloud===c.id)||[...tracks.values()].find(t=>t.file===c.name&&t.size===c.size);
    if(t&&t.cloud!==c.id){t.cloud=c.id;try{await dbPut('tracks',t)}catch(e){}}
   }
-  // Songs taken away from this person come off the device too. Songs they added themselves, or got
-  // from the old open library, stay.
+  // Songs taken away from this person come off the device too, including copies from the old open
+  // library on v-beatz.com (24-character ids) that aren't on the server any more. Songs they added
+  // themselves have no cloud id and always stay.
   let removed=0;
-  for(const t of [...tracks.values()])if(/^[0-9a-f]{8}-[0-9a-f]{4}-/.test(t.cloud||'')&&!ids.has(t.cloud)){try{await removeTrack(t.id);removed++}catch(e){}}
+  const fromServer=c=>/^[0-9a-f]{8}-[0-9a-f]{4}-/.test(c)||/^[0-9a-f]{24}$/.test(c);
+  for(const t of [...tracks.values()])if(fromServer(t.cloud||'')&&!ids.has(t.cloud)){try{await removeTrack(t.id);removed++}catch(e){}}
   const todo=list.filter(c=>![...tracks.values()].some(t=>t.cloud===c.id));
   if(!todo.length){if(interactive||removed)toast(list.length?`All ${list.length} of your songs are on this device`+(removed?` · ${removed} removed`:''):'No songs shared with you yet.');return}
   persist();
@@ -762,6 +764,10 @@ function uploadSheet(local){
 
 $('syncBtn').onclick=()=>session?accountSheet():authSheet();
 addEventListener('online',()=>syncCloud(false));
+// Also check when the app comes back on screen (at most once a minute), so a phone that keeps
+// V Beatz open in the background still picks up changes. Playback carries on while it checks.
+let lastAutoSync=Date.now();
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()-lastAutoSync>60000){lastAutoSync=Date.now();syncCloud(false)}});
 $('addBtn').onclick=()=>$('file').click();
 $('file').onchange=e=>{addFiles(e.target.files);e.target.value=''};
 let dragN=0;
