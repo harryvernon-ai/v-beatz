@@ -216,6 +216,7 @@ input[type=range]{width:100%;accent-color:var(--teal);height:28px;margin:0}
    <p>Add an MP3, open its ⋯ menu and choose <b>Share on website</b>. Download the ZIP, extract it and upload the two files to the same folder on your website. Open the HTML page there and copy its link.</p>
    <p>Adding music saves it in this browser. Nothing uploads automatically. Keep the original files in case you clear your browser data.</p>
   </details>
+  <p class="sub" style="font-size:12px;margin-top:16px;opacity:.6">V Beatz version 14</p>
  </main>
 
  <aside class="np" id="np" aria-label="Now playing">
@@ -1192,6 +1193,22 @@ function unlock(){
 // next one starts straight away. With the screen off, Android can stop a page that goes quiet
 // even for a moment, which cut playback off after a song ended.
 let preload=null;
+// Android with the screen locked: when one song ends, the phone can treat the next song as new
+// playback that the page isn't allowed to start, and stop it after a moment. A second, silent
+// player keeps running across the change so the phone sees one unbroken session.
+const keeper=/Android/i.test(navigator.userAgent)?new Audio():null;
+if(keeper){
+ const rate=8000,n=rate,b=new Uint8Array(44+n),v=new DataView(b.buffer),w=(o,str)=>[...str].forEach((c,i)=>b[o+i]=c.charCodeAt(0));
+ w(0,'RIFF');v.setUint32(4,36+n,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+ v.setUint32(24,rate,true);v.setUint32(28,rate,true);v.setUint16(32,1,true);v.setUint16(34,8,true);w(36,'data');v.setUint32(40,n,true);
+ b.fill(128,44); // 8-bit silence
+ keeper.src=URL.createObjectURL(new Blob([b],{type:'audio/wav'}));keeper.loop=true;keeper.preload='auto';
+}
+function keepAlive(on){
+ if(!keeper)return;
+ if(on){if(keeper.paused){const p=keeper.play();if(p)p.catch(()=>{})}}else keeper.pause();
+ try{if(navigator.mediaSession)navigator.mediaSession.playbackState=on?'playing':'paused'}catch(e){}
+}
 function upcoming(){
  if(qi<0||repeat==='one')return null;
  return qi+1<queue.length?queue[qi+1]:repeat==='all'?queue[0]:null;
@@ -1215,7 +1232,7 @@ async function load(id,play,pos=0){
   if(!t)return;
   try{buf=await dbGet('audio',id)}catch(e){}
   if(version!==loadVersion||queue[qi]!==id)return;
-  if(!buf){toast('Couldn’t find the audio for '+t.title);return}
+  if(!buf){keepAlive(false);toast('Couldn’t find the audio for '+t.title);return}
  }
  const old=curUrl;
  curUrl=URL.createObjectURL(new Blob([buf],{type:t.type}));
@@ -1242,12 +1259,13 @@ function next(auto){
  if(auto&&repeat==='one'){audio.currentTime=0;startAudio();return}
  if(qi+1<queue.length)qi++;
  else if(repeat==='all'||!auto)qi=0;
- else{audio.pause();audio.currentTime=0;setPP();saveState();return}
+ else{audio.pause();audio.currentTime=0;keepAlive(false);setPP();saveState();return}
  load(queue[qi],true);
 }
 function prev(){if(qi<0)return;if(audio.currentTime>3){audio.currentTime=0;return}qi=qi>0?qi-1:(repeat==='all'?queue.length-1:0);load(queue[qi],true)}
 audio.addEventListener('ended',()=>{if(curUrl&&audio.ended&&audio.currentSrc===curUrl)next(true)});
-audio.addEventListener('play',setPP);audio.addEventListener('pause',()=>{setPP();saveState()});
+audio.addEventListener('play',()=>{setPP();keepAlive(true)});
+audio.addEventListener('pause',()=>{setPP();saveState();if(!audio.ended)keepAlive(false)});
 audio.addEventListener('error',()=>{if(curUrl&&qi>=0)toast('This browser can’t play '+(cur()?.file||'that file'))});
 audio.addEventListener('seeked',saveState);
 addEventListener('pagehide',saveState);
