@@ -216,7 +216,7 @@ input[type=range]{width:100%;accent-color:var(--teal);height:28px;margin:0}
    <p>Add an MP3, open its ⋯ menu and choose <b>Share on website</b>. Download the ZIP, extract it and upload the two files to the same folder on your website. Open the HTML page there and copy its link.</p>
    <p>Adding music saves it in this browser. Nothing uploads automatically. Keep the original files in case you clear your browser data.</p>
   </details>
-  <p class="sub" style="font-size:12px;margin-top:16px;opacity:.6">V Beatz version 14</p>
+  <p class="sub" style="font-size:12px;margin-top:16px;opacity:.6">V Beatz version 15</p>
  </main>
 
  <aside class="np" id="np" aria-label="Now playing">
@@ -703,6 +703,38 @@ async function songPeopleSheet(songId,title){
   }catch(e){$('spGo').disabled=false;toast('Couldn’t save. Check your connection and try again.')}
  };
 }
+function fileFor(t,used){
+ const ext=(t.file||'').match(/\.[a-z0-9]{2,4}$/i)?.[0]||({'audio/mp4':'.m4a','audio/x-m4a':'.m4a','audio/wav':'.wav','audio/ogg':'.ogg','audio/flac':'.flac'}[t.type]||'.mp3');
+ let base=(t.title||'Song').replace(/[\\/:*?"<>|\x00-\x1f]+/g,' ').replace(/\s+/g,' ').trim().slice(0,120)||'Song',n=base,i=2;
+ while(used.has(n.toLowerCase()))n=base+' ('+i+++')';
+ used.add(n.toLowerCase());return n+ext;
+}
+function saveBlob(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.download=name;a.href=url;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),120000)}
+function bulkSaveSheet(){
+ const all=[...tracks.values()];
+ sheet(`<h3>Save songs as files</h3><p class="sub" style="margin:0 0 6px">Tick the songs to save to this computer or phone. More than one comes as a single ZIP in your Downloads folder.</p>
+ ${tickList('bsT',all.map(t=>({id:t.id,label:t.title+(t.artist&&t.artist!=='Unknown artist'?' · '+t.artist:'')})),new Set(all.map(t=>t.id)))}
+ <div class="btns" style="position:sticky;bottom:0;background:var(--bg);padding-top:8px"><button class="pill" data-k="cancel">Cancel</button><button class="pill main" id="bsGo">Save ticked songs</button></div>`,()=>{});
+ tickCount('bsT');
+ $('bsGo').onclick=async()=>{
+  const ids=ticked('bsT'),go=$('bsGo');
+  if(!ids.length)return toast('Tick the songs you want to save first.');
+  go.disabled=true;go.textContent='Preparing…';
+  try{
+   const used=new Set(),files=[];let missing=0,total=0;
+   for(const id of ids){const t=tracks.get(id),b=t&&await dbGet('audio',id);if(!b){missing++;continue}files.push([fileFor(t,used),new Uint8Array(b)]);total+=b.byteLength}
+   if(!files.length)throw 0;
+   if(files.length===1)saveBlob(new Blob([files[0][1]],{type:tracks.get(ids[0])?.type||'audio/mpeg'}),files[0][0]);
+   else{
+    const zips=[];let cur=[],size=0;
+    for(const f of files){if(cur.length&&size+f[1].length>1.8e9){zips.push(cur);cur=[];size=0}cur.push(f);size+=f[1].length+200}
+    zips.push(cur);
+    zips.forEach((z,i)=>setTimeout(()=>saveBlob(zipFiles(z),'V Beatz songs'+(zips.length>1?' '+(i+1):'')+'.zip'),i*1500));
+   }
+   closeSheet();toast(`Saving ${files.length} song${files.length===1?'':'s'}${files.length>1?' as a ZIP':''}${missing?`. ${missing} couldn’t be found`:''}`);
+  }catch(e){go.disabled=false;go.textContent='Save ticked songs';toast('Couldn’t save those songs. Check they still play.')}
+ };
+}
 function bulkDeleteSheet(){
  const all=[...tracks.values()];
  sheet(`<h3>Delete songs from this device</h3><p class="sub" style="margin:0 0 6px">Tick the songs to delete.${session?' Songs still on the server for you will download again. To stop that, remove them from the server in Admin.':''}</p>
@@ -847,7 +879,7 @@ function render(){
   shown=sorted([...tracks.values()].filter(t=>matches(t,q)));
   html=`<div class="tools"><label class="search">${icon('search')}<input id="q" type="search" placeholder="Search songs, artists, albums" value="${esc(st.q)}" autocomplete="off" aria-label="Search"></label>
   <select id="sort" aria-label="Sort by"><option value="title">Title A–Z</option><option value="titlez">Title Z–A</option><option value="artist">Artist A–Z</option><option value="added">Newest first</option><option value="oldest">Oldest first</option></select></div>
-  ${shown.length?playBtns.replace('</div>',`<button class="pill" data-act="bulkdel">${icon('trash')}Delete</button></div>`)+songList(shown):`<p class="sub">No songs match “${esc(st.q)}”.</p>`}`;
+  ${shown.length?playBtns.replace('</div>',(isAdmin?`<button class="pill" data-act="bulksave">${icon('download')}Save files</button>`:'')+`<button class="pill" data-act="bulkdel">${icon('trash')}Delete</button></div>`)+songList(shown):`<p class="sub">No songs match “${esc(st.q)}”.</p>`}`;
  }else if(st.tab==='albums'){
   if(st.album){const al=albums().find(a=>a.key===st.album);if(!al){st.album=null;return render()}
    shown=al.tracks;const c=albumCover(al);
@@ -905,6 +937,7 @@ $('view').addEventListener('click',e=>{
  else if(act==='back'){st.album=st.artist=st.list=null;render()}
  else if(act==='play')playFrom(shown.map(t=>t.id),shown.findIndex(t=>t.id===id));
  else if(act==='bulkdel')bulkDeleteSheet();
+ else if(act==='bulksave')bulkSaveSheet();
  else if(act==='playall')playFrom(shown.map(t=>t.id),0,false);
  else if(act==='shuffleall')playFrom(shown.map(t=>t.id),Math.floor(Math.random()*shown.length),true);
  else if(act==='fav')toggleFav(id);
@@ -1019,7 +1052,11 @@ function makePlayer(t,filename){
 
 // Two stored ZIP entries. MP3 is already compressed, so no library or network is needed.
 function websiteArchive(base,html,audioBytes){
- const encoder=new TextEncoder(),files=[[base+'.html',encoder.encode(html)],[base+'.mp3',new Uint8Array(audioBytes)]];
+ const encoder=new TextEncoder();
+ return zipFiles([[base+'.html',encoder.encode(html)],[base+'.mp3',new Uint8Array(audioBytes)]]);
+}
+function zipFiles(files){
+ const encoder=new TextEncoder();
  const crcTable=Uint32Array.from({length:256},(_,n)=>{
   for(let i=0;i<8;i++)n=(n>>>1)^((n&1)?0xedb88320:0);
   return n;
@@ -1034,7 +1071,7 @@ function websiteArchive(base,html,audioBytes){
   let crc=0xffffffff;
   for(let i=0;i<size;i++)crc=crcTable[(crc^bytes[i])&255]^(crc>>>8);
   const local=new DataView(new ArrayBuffer(30));
-  local.setUint32(0,0x04034b50,true);local.setUint16(4,20,true);
+  local.setUint32(0,0x04034b50,true);local.setUint16(4,20,true);local.setUint16(6,0x0800,true);
   local.setUint16(10,time,true);local.setUint16(12,date,true);
   local.setUint32(14,crc^0xffffffff,true);
   local.setUint32(18,size,true);local.setUint32(22,size,true);local.setUint16(26,name.length,true);
